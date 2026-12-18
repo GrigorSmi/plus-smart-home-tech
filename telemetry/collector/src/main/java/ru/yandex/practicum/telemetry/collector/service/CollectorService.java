@@ -1,10 +1,12 @@
 package ru.yandex.practicum.telemetry.collector.service;
 
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.avro.specific.SpecificRecordBase;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import ru.yandex.practicum.kafka.telemetry.event.ActionTypeAvro;
 import ru.yandex.practicum.kafka.telemetry.event.ClimateSensorAvro;
@@ -37,15 +39,15 @@ import ru.yandex.practicum.telemetry.collector.model.SensorEvent;
 import ru.yandex.practicum.telemetry.collector.model.SwitchSensorEvent;
 import ru.yandex.practicum.telemetry.collector.model.TemperatureSensorEvent;
 
+import java.time.Instant;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class CollectorService {
 
-    private final KafkaTemplate<String, SpecificRecordBase> kafkaTemplate;
+    private final KafkaProducer<String, SpecificRecordBase> kafkaProducer;
 
     @Value("${telemetry.topics.sensors:telemetry.sensors.v1}")
     private String sensorsTopic;
@@ -55,12 +57,12 @@ public class CollectorService {
 
     public void collectSensorEvent(SensorEvent event) {
         SensorEventAvro avro = mapSensorEvent(event);
-        send(sensorsTopic, event.getHubId(), avro);
+        send(sensorsTopic, event.getHubId(), event.getTimestamp(), avro);
     }
 
     public void collectHubEvent(HubEvent event) {
         HubEventAvro avro = mapHubEvent(event);
-        send(hubsTopic, event.getHubId(), avro);
+        send(hubsTopic, event.getHubId(), event.getTimestamp(), avro);
     }
 
     private SensorEventAvro mapSensorEvent(SensorEvent event) {
@@ -157,24 +159,11 @@ public class CollectorService {
         if (value == null || value instanceof Boolean || value instanceof Integer) {
             return value;
         }
-        if (value instanceof Number number) {
-            return number.intValue();
+        if (value instanceof Long longValue
+                && longValue >= Integer.MIN_VALUE && longValue <= Integer.MAX_VALUE) {
+            return longValue.intValue();
         }
-        if (value instanceof String string) {
-            String trimmed = string.trim();
-            if (trimmed.isEmpty()) {
-                return null;
-            }
-            if ("true".equalsIgnoreCase(trimmed) || "false".equalsIgnoreCase(trimmed)) {
-                return Boolean.parseBoolean(trimmed);
-            }
-            try {
-                return Integer.valueOf(trimmed);
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
-        }
-        return null;
+        throw new IllegalArgumentException("Unsupported scenario condition value: " + value);
     }
 
     private Integer mapActionValue(Object value) {
@@ -204,15 +193,22 @@ public class CollectorService {
         return null;
     }
 
-    private void send(String topic, String key, SpecificRecordBase value) {
-        try {
-            kafkaTemplate.send(topic, key, value).get(10, TimeUnit.SECONDS);
-            log.info("Event sent to topic {} with key {}", topic, key);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Sending to topic " + topic + " was interrupted", e);
-        } catch (Exception e) {
-            throw new IllegalStateException("Failed to send event to topic " + topic, e);
-        }
+    private void send(String topic, String key, Instant timestamp, SpecificRecordBase value) {
+        ProducerRecord<String, SpecificRecordBase> record =
+                new ProducerRecord<>(topic, null, timestamp.toEpochMilli(), key, value);
+        kafkaProducer.send(record, (metadata, exception) -> {
+            if (exception != null) {
+                log.error("Failed to send event to topic {} with key {}", topic, key, exception);
+            } else {
+                log.debug("Event sent to topic {} partition {} offset {} with key {}",
+                        metadata.topic(), metadata.partition(), metadata.offset(), key);
+            }
+        });
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        kafkaProducer.flush();
+        kafkaProducer.close();
     }
 }

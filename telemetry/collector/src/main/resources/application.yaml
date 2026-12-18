@@ -4,11 +4,9 @@ server:
 spring:
   application:
     name: collector
-  kafka:
-    bootstrap-servers: localhost:9092
-    producer:
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: ru.yandex.practicum.telemetry.collector.serialization.AvroSerializer
+
+kafka:
+  bootstrap-servers: localhost:9092
 
 telemetry:
   topics:

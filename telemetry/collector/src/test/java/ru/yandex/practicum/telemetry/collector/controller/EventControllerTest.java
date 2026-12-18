@@ -10,6 +10,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import ru.yandex.practicum.telemetry.collector.model.ActionType;
 import ru.yandex.practicum.telemetry.collector.model.ClimateSensorEvent;
 import ru.yandex.practicum.telemetry.collector.model.ConditionOperation;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -49,7 +51,10 @@ class EventControllerTest {
         ObjectMapper objectMapper = JsonMapper.builder()
                 .addModule(new JavaTimeModule())
                 .build();
+        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
+        validator.afterPropertiesSet();
         mockMvc = MockMvcBuilders.standaloneSetup(new EventController(collectorService))
+                .setValidator(validator)
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
                 .build();
     }
@@ -192,6 +197,55 @@ class EventControllerTest {
         assertEquals(ActionType.ACTIVATE, event.getActions().get(0).getType());
         assertNull(event.getActions().get(0).getValue());
         assertEquals(80, event.getActions().get(1).getValue());
+    }
+
+    @Test
+    void shouldAcceptBooleanConditionValue() throws Exception {
+        String json = """
+                {
+                  "hubId": "hub-1",
+                  "timestamp": "2026-12-17T14:41:59.513Z",
+                  "name": "Switch scenario",
+                  "type": "SCENARIO_ADDED",
+                  "conditions": [
+                    {"sensorId": "switch-1", "type": "SWITCH", "operation": "EQUALS", "value": true}
+                  ],
+                  "actions": []
+                }
+                """;
+
+        mockMvc.perform(post("/events/hubs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<HubEvent> captor = ArgumentCaptor.forClass(HubEvent.class);
+        verify(collectorService).collectHubEvent(captor.capture());
+        ScenarioAddedEvent event = assertInstanceOf(ScenarioAddedEvent.class, captor.getValue());
+        assertEquals(true, event.getConditions().get(0).getValue());
+    }
+
+    @Test
+    void shouldRejectUnsupportedConditionValue() throws Exception {
+        String json = """
+                {
+                  "hubId": "hub-1",
+                  "timestamp": "2026-12-17T14:41:59.513Z",
+                  "name": "Invalid scenario",
+                  "type": "SCENARIO_ADDED",
+                  "conditions": [
+                    {"sensorId": "temp-1", "type": "TEMPERATURE", "operation": "LOWER_THAN", "value": "abc"}
+                  ],
+                  "actions": []
+                }
+                """;
+
+        mockMvc.perform(post("/events/hubs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(collectorService);
     }
 
     @Test
