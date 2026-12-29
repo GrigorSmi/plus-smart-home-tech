@@ -1,0 +1,46 @@
+spring:
+  application:
+    name: analyzer
+  datasource:
+    url: jdbc:postgresql://localhost:5432/telemetry_analyzer
+    username: dbuser
+    password: 12345
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+  sql:
+    init:
+      mode: always
+
+grpc:
+  client:
+    hub-router:
+      address: 'static://localhost:59090'
+      enableKeepAlive: true
+      keepAliveWithoutCalls: true
+      negotiationType: plaintext
+
+analyzer:
+  hub-router:
+    deadline-ms: 5000
+
+kafka:
+  bootstrap-servers: localhost:9092
+  hub-consumer:
+    group-id: telemetry.analyzer.hub
+    topic: telemetry.hubs.v1
+    auto-offset-reset: earliest
+    max-poll-records: 100
+    poll-timeout-ms: 1000
+  snapshot-consumer:
+    group-id: telemetry.analyzer.snapshot
+    topic: telemetry.snapshots.v1
+    auto-offset-reset: earliest
+    max-poll-records: 100
+    poll-timeout-ms: 1000
+
+logging:
+  level:
+    ru.yandex.practicum.telemetry: INFO

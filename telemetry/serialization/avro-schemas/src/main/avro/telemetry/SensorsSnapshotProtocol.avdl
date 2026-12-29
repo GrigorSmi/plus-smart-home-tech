@@ -1,0 +1,29 @@
+@namespace("ru.yandex.practicum.kafka.telemetry.event")
+protocol SensorsSnapshotProtocol {
+
+    import idl "SensorEvent.avdl";
+
+    /** Schema representing a smart home state snapshot. */
+    record SensorsSnapshotAvro {
+        /** Identifier for the hub. */
+        string hubId;
+        /** Timestamp of the snapshot. */
+        timestamp_ms timestamp;
+        /** Current sensor states keyed by sensor identifier. */
+        map<SensorStateAvro> sensorsState;
+    }
+
+    /** Schema representing a single sensor state. */
+    record SensorStateAvro {
+        /** Timestamp when the sensor data was received. */
+        timestamp_ms timestamp;
+        /** Sensor payload. */
+        union {
+            ClimateSensorAvro,
+            LightSensorAvro,
+            MotionSensorAvro,
+            SwitchSensorAvro,
+            TemperatureSensorAvro
+        } data;
+    }
+}
