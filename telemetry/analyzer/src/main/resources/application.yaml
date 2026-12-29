@@ -22,20 +22,22 @@ grpc:
       keepAliveWithoutCalls: true
       negotiationType: plaintext
 
+analyzer:
+  hub-router:
+    deadline-ms: 5000
+
 kafka:
   bootstrap-servers: localhost:9092
   hub-consumer:
     group-id: telemetry.analyzer.hub
     topic: telemetry.hubs.v1
     auto-offset-reset: earliest
-    enable-auto-commit: true
     max-poll-records: 100
     poll-timeout-ms: 1000
   snapshot-consumer:
     group-id: telemetry.analyzer.snapshot
     topic: telemetry.snapshots.v1
     auto-offset-reset: earliest
-    enable-auto-commit: false
     max-poll-records: 100
     poll-timeout-ms: 1000
 

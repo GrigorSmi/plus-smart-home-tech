@@ -21,7 +21,6 @@ public class KafkaConfig {
             @Value("${kafka.bootstrap-servers:localhost:9092}") String bootstrapServers,
             @Value("${kafka.hub-consumer.group-id:telemetry.analyzer.hub}") String groupId,
             @Value("${kafka.hub-consumer.auto-offset-reset:earliest}") String autoOffsetReset,
-            @Value("${kafka.hub-consumer.enable-auto-commit:true}") boolean enableAutoCommit,
             @Value("${kafka.hub-consumer.max-poll-records:100}") int maxPollRecords) {
         Properties properties = new Properties();
         properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
@@ -29,7 +28,7 @@ public class KafkaConfig {
         properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, HubEventDeserializer.class.getName());
         properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, autoOffsetReset);
-        properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, enableAutoCommit);
+        properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         properties.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, maxPollRecords);
         return new KafkaConsumer<>(properties);
     }
@@ -39,7 +38,6 @@ public class KafkaConfig {
             @Value("${kafka.bootstrap-servers:localhost:9092}") String bootstrapServers,
             @Value("${kafka.snapshot-consumer.group-id:telemetry.analyzer.snapshot}") String groupId,
             @Value("${kafka.snapshot-consumer.auto-offset-reset:earliest}") String autoOffsetReset,
-            @Value("${kafka.snapshot-consumer.enable-auto-commit:false}") boolean enableAutoCommit,
             @Value("${kafka.snapshot-consumer.max-poll-records:100}") int maxPollRecords) {
         Properties properties = new Properties();
         properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
@@ -47,7 +45,7 @@ public class KafkaConfig {
         properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, SensorsSnapshotDeserializer.class.getName());
         properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, autoOffsetReset);
-        properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, enableAutoCommit);
+        properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         properties.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, maxPollRecords);
         return new KafkaConsumer<>(properties);
     }

@@ -5,6 +5,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,13 +16,16 @@ import ru.yandex.practicum.telemetry.analyzer.service.ScenarioAnalysisService;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Component
-public class SnapshotProcessor {
+public class SnapshotProcessor implements Runnable {
 
     private final KafkaConsumer<String, SensorsSnapshotAvro> consumer;
     private final ScenarioAnalysisService scenarioAnalysisService;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     @Value("${kafka.snapshot-consumer.topic:telemetry.snapshots.v1}")
     private String topic;
@@ -35,7 +40,8 @@ public class SnapshotProcessor {
         this.scenarioAnalysisService = scenarioAnalysisService;
     }
 
-    public void start() {
+    @Override
+    public void run() {
         try {
             consumer.subscribe(List.of(topic));
             log.info("SnapshotProcessor подписан на топик {}", topic);
@@ -43,46 +49,41 @@ public class SnapshotProcessor {
             while (true) {
                 ConsumerRecords<String, SensorsSnapshotAvro> records = consumer.poll(Duration.ofMillis(pollTimeoutMs));
                 for (ConsumerRecord<String, SensorsSnapshotAvro> record : records) {
-                    process(record.value());
-                }
-                if (!records.isEmpty()) {
-                    try {
-                        consumer.commitSync();
-                    } catch (Exception e) {
-                        log.error("Не удалось зафиксировать смещения после обработки снапшотов", e);
-                    }
+                    process(record);
                 }
             }
         } catch (WakeupException ignored) {
             log.info("Получен сигнал остановки SnapshotProcessor");
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("Ошибка во время обработки снапшотов", e);
+            throw e;
         } finally {
-            try {
-                consumer.commitSync();
-            } catch (Exception e) {
-                log.warn("Не удалось зафиксировать смещения snapshot-консьюмера при остановке", e);
-            } finally {
-                consumer.close();
-                log.info("SnapshotProcessor остановлен");
-            }
+            closed.set(true);
+            consumer.close();
+            log.info("SnapshotProcessor остановлен");
         }
     }
 
-    private void process(SensorsSnapshotAvro snapshot) {
+    private void process(ConsumerRecord<String, SensorsSnapshotAvro> record) {
+        SensorsSnapshotAvro snapshot = record.value();
         if (snapshot == null) {
             log.warn("Получен пустой снапшот");
-            return;
-        }
-        try {
+        } else {
             scenarioAnalysisService.analyze(snapshot);
-        } catch (Exception e) {
-            log.error("Не удалось проанализировать снапшот для хаба {}", snapshot.getHubId(), e);
         }
+        TopicPartition partition = new TopicPartition(record.topic(), record.partition());
+        consumer.commitSync(Map.of(partition, new OffsetAndMetadata(record.offset() + 1)));
     }
 
     @PreDestroy
     public void shutdown() {
-        consumer.wakeup();
+        if (closed.get()) {
+            return;
+        }
+        try {
+            consumer.wakeup();
+        } catch (IllegalStateException e) {
+            log.debug("Snapshot-консьюмер уже закрыт, сигнал остановки не требуется");
+        }
     }
 }

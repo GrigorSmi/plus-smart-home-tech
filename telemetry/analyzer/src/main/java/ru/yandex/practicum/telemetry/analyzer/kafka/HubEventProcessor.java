@@ -5,6 +5,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +21,8 @@ import ru.yandex.practicum.telemetry.analyzer.service.SensorService;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 @Component
@@ -27,6 +31,7 @@ public class HubEventProcessor implements Runnable {
     private final KafkaConsumer<String, HubEventAvro> consumer;
     private final SensorService sensorService;
     private final ScenarioService scenarioService;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     @Value("${kafka.hub-consumer.topic:telemetry.hubs.v1}")
     private String topic;
@@ -53,21 +58,18 @@ public class HubEventProcessor implements Runnable {
                 ConsumerRecords<String, HubEventAvro> records = consumer.poll(Duration.ofMillis(pollTimeoutMs));
                 for (ConsumerRecord<String, HubEventAvro> record : records) {
                     process(record.value());
+                    commit(record);
                 }
             }
         } catch (WakeupException ignored) {
             log.info("Получен сигнал остановки HubEventProcessor");
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             log.error("Ошибка во время обработки событий хабов", e);
+            throw e;
         } finally {
-            try {
-                consumer.commitSync();
-            } catch (Exception e) {
-                log.warn("Не удалось зафиксировать смещения hub-консьюмера", e);
-            } finally {
-                consumer.close();
-                log.info("HubEventProcessor остановлен");
-            }
+            closed.set(true);
+            consumer.close();
+            log.info("HubEventProcessor остановлен");
         }
     }
 
@@ -76,26 +78,34 @@ public class HubEventProcessor implements Runnable {
             log.warn("Получено пустое hub-событие");
             return;
         }
-        try {
-            Object payload = event.getPayload();
-            if (payload instanceof DeviceAddedEventAvro deviceAdded) {
-                sensorService.addSensor(event.getHubId(), deviceAdded.getId());
-            } else if (payload instanceof DeviceRemovedEventAvro deviceRemoved) {
-                sensorService.removeSensor(deviceRemoved.getId());
-            } else if (payload instanceof ScenarioAddedEventAvro scenarioAdded) {
-                scenarioService.addOrUpdateScenario(event.getHubId(), scenarioAdded);
-            } else if (payload instanceof ScenarioRemovedEventAvro scenarioRemoved) {
-                scenarioService.removeScenario(event.getHubId(), scenarioRemoved.getName());
-            } else {
-                log.warn("Неизвестный тип hub-события: {}", payload);
-            }
-        } catch (Exception e) {
-            log.error("Не удалось обработать hub-событие для хаба {}", event.getHubId(), e);
+        Object payload = event.getPayload();
+        if (payload instanceof DeviceAddedEventAvro deviceAdded) {
+            sensorService.addSensor(event.getHubId(), deviceAdded.getId());
+        } else if (payload instanceof DeviceRemovedEventAvro deviceRemoved) {
+            sensorService.removeSensor(deviceRemoved.getId());
+        } else if (payload instanceof ScenarioAddedEventAvro scenarioAdded) {
+            scenarioService.addOrUpdateScenario(event.getHubId(), scenarioAdded);
+        } else if (payload instanceof ScenarioRemovedEventAvro scenarioRemoved) {
+            scenarioService.removeScenario(event.getHubId(), scenarioRemoved.getName());
+        } else {
+            log.warn("Неизвестный тип hub-события: {}", payload);
         }
+    }
+
+    private void commit(ConsumerRecord<String, HubEventAvro> record) {
+        TopicPartition partition = new TopicPartition(record.topic(), record.partition());
+        consumer.commitSync(Map.of(partition, new OffsetAndMetadata(record.offset() + 1)));
     }
 
     @PreDestroy
     public void shutdown() {
-        consumer.wakeup();
+        if (closed.get()) {
+            return;
+        }
+        try {
+            consumer.wakeup();
+        } catch (IllegalStateException e) {
+            log.debug("Hub-консьюмер уже закрыт, сигнал остановки не требуется");
+        }
     }
 }
